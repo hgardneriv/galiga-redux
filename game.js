@@ -13,12 +13,27 @@ const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 ctx.imageSmoothingEnabled = false;
 
+// On touch devices the thumb controls occupy the bottom of the screen, so we
+// shrink the play area to sit ABOVE them — the player ship (anchored to the
+// canvas bottom edge) then never hides behind the joystick / fire button.
+const TOUCH_DEVICE = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
 function fit() {
-  const s = Math.min(window.innerWidth / W, window.innerHeight / H);
+  let availW = window.innerWidth, availH = window.innerHeight;
+  const wrap = document.getElementById('wrap');
+  if (TOUCH_DEVICE) {
+    // reserve a band matching the control footprint (joystick: ~6vmin + 36vmin)
+    const band = Math.min(window.innerWidth, window.innerHeight) * 0.44 + 16;
+    availH = Math.max(window.innerHeight - band, window.innerHeight * 0.5);
+    wrap.style.bottom = 'auto';
+    wrap.style.height = availH + 'px';
+  }
+  const s = Math.min(availW / W, availH / H);
   cv.style.width = (W * s) + 'px';
   cv.style.height = (H * s) + 'px';
 }
-window.addEventListener('resize', fit); fit();
+window.addEventListener('resize', fit);
+window.addEventListener('orientationchange', () => setTimeout(fit, 100));
+fit();
 
 // ---------------------------------------------------------------- math helpers
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -1018,7 +1033,7 @@ function startGame() {
 // ---------------------------------------------------------------- input
 const keys = {};
 let firing = false;
-const isTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+const isTouch = TOUCH_DEVICE;
 let touchUI = null, tjX = 0, tjOn = false;
 
 window.addEventListener('keydown', e => {
@@ -1098,8 +1113,9 @@ function frame(now) {
   let dt = (now - last) / 1000; last = now;
   if (dt > 0.05) dt = 0.05;               // clamp to avoid tunnelling after tab switch
   const time = now / 1000;
-  // touch UI only visible while a game is on
-  if (isTouch && touchUI) touchUI.style.display = (state === 'title' || state === 'gameover') ? 'none' : '';
+  // touch UI only visible while a game is on. NOTE: must set 'block' explicitly —
+  // setting '' would fall back to the stylesheet's `#touch{display:none}` rule.
+  if (isTouch && touchUI) touchUI.style.display = (state === 'title' || state === 'gameover') ? 'none' : 'block';
   update(dt);
   draw(time);
   requestAnimationFrame(frame);
