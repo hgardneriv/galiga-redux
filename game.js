@@ -502,13 +502,17 @@ function pickDivers() {
   // chance scales with stage
   if (Math.random() > clamp(0.5 + stage * 0.05, 0.5, 0.9)) return;
 
-  // occasionally a boss dive with butterfly escorts, or a capture attempt
   const bosses = inForm.filter(e => e.type === 'boss');
+  // capture attempt — the signature Galaga mechanic. Try it often whenever a
+  // free boss is available and the player is a vulnerable single fighter.
+  const captors = bosses.filter(e => !e.captiveShip);
+  if (captors.length && !captureActive && player.alive && !player.dual &&
+      player.inv <= 0 && Math.random() < 0.6) {
+    startCapture(pick(captors)); return;
+  }
+  // otherwise an occasional boss dive with butterfly escorts
   if (bosses.length && Math.random() < 0.35) {
     const boss = pick(bosses);
-    const wantCapture = !captureActive && player.alive && !player.dual && player.inv <= 0 && Math.random() < 0.5;
-    if (wantCapture) { startCapture(boss); return; }
-    // escort dive: boss + up to 2 nearby butterflies
     const escorts = inForm.filter(e => e.type === 'butterfly').sort((a, b) =>
       Math.abs(a.hx - boss.hx) - Math.abs(b.hx - boss.hx)).slice(0, 2);
     launchDive(boss);
@@ -646,15 +650,16 @@ function updateEnemies(dt) {
       const tx = formHX(e), ty = e.hy;
       e.x = lerp(e.x, tx, clamp(dt * 2.2, 0, 1));
       e.y = lerp(e.y, ty, clamp(dt * 2.2, 0, 1));
-      if (e.captiveShip) { e.captiveShip.x = e.x; e.captiveShip.y = e.y + 16; }
+      if (e.captiveShip) { e.captiveShip.x = e.x; e.captiveShip.y = e.y - 16; }
       if (dist(e.x, e.y, tx, ty) < 1.5) { e.state = 'form'; captureActive = false; }
     } else if (e.state === 'fly') {
       // challenge fly-through
       if (followPath(e, 95, dt)) e.alive = false;
     }
-    // keep a captured ship glued beneath its boss through formation & dives
+    // keep a captured ship glued ON TOP of its boss (piggyback) through
+    // formation & dives — so a bullet from below hits the boss first.
     if (e.captiveShip && e.state !== 'lifting' && e.state !== 'capReturn') {
-      e.captiveShip.x = e.x; e.captiveShip.y = e.y + 16;
+      e.captiveShip.x = e.x; e.captiveShip.y = e.y - 16;
     }
   }
   // cull dead
@@ -700,8 +705,8 @@ function beginCapturePull(boss) {
   boss.pulling = true; boss.beamT = 1.4;
   player.captured = true; player.alive = false;
   SFX.capture();
-  // create captive ship that rises along the beam to hang under the boss
-  const cap = { x: player.x, y: player.y, tx: boss.x, ty: boss.y + 16, t: 0 };
+  // create captive ship that rises along the beam to perch on top of the boss
+  const cap = { x: player.x, y: player.y, tx: boss.x, ty: boss.y - 16, t: 0 };
   boss.captiveShip = cap;
   // schedule the lift; handled in updateRescuers via boss.capReturn
   boss.state = 'lifting';
@@ -716,7 +721,7 @@ function updateRescuers(dt) {
       const k = clamp(e._lift / 1.1, 0, 1);
       const cap = e.captiveShip;
       cap.x = lerp(cap.x, e.x, dt * 4);
-      cap.y = lerp(cap.y, e.y + 16, dt * 4);
+      cap.y = lerp(cap.y, e.y - 16, dt * 4);
       if (k >= 1) {
         e.state = 'capReturn';
         // player loses a life from the capture
@@ -754,13 +759,16 @@ function updateBullets(dt) {
     let hit = false;
     for (const e of enemies) {
       if (!e.alive) continue;
-      // captured ship hanging under a boss can be shot (and lost)
+      // hit the captor's body FIRST — it sits below its piggybacked captive,
+      // so a rising shot frees the captured fighter instead of destroying it.
+      if (hitsBox(b.x, b.y, e.x, e.y, e.type === 'boss' ? 12 : 11)) {
+        killEnemy(e); hit = true; break;
+      }
+      // the captured ship perched on top can still be shot (and lost) if you
+      // somehow hit it without striking the captor first.
       if (e.captiveShip && hitsBox(b.x, b.y, e.captiveShip.x, e.captiveShip.y, 12)) {
         e.captiveShip = null; explode(b.x, b.y, '#7fe0a0');
         hit = true; break;
-      }
-      if (hitsBox(b.x, b.y, e.x, e.y, e.type === 'boss' ? 12 : 11)) {
-        killEnemy(e); hit = true; break;
       }
     }
     if (hit) pBullets.splice(i, 1);
