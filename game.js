@@ -591,6 +591,7 @@ function update(dt) {
     updateBullets(dt);
     updateRescuers(dt);
     updateExplosions(dt);
+    reconcileCaptureState();
 
     // diving cadence (not during challenge)
     if (!isChallenge) {
@@ -600,7 +601,8 @@ function update(dt) {
 
     checkStageEnd();
   } else if (state === 'dead') {
-    updateEnemies(dt); updateBullets(dt); updateExplosions(dt);
+    updateEnemies(dt); updateBullets(dt); updateRescuers(dt); updateExplosions(dt);
+    reconcileCaptureState();
     stateTimer -= dt;
     if (stateTimer <= 0) respawnOrEnd();
   } else if (state === 'stageclear' || state === 'challengeresult') {
@@ -745,18 +747,20 @@ function beginCapturePull(boss) {
 }
 
 function updateRescuers(dt) {
-  // boss lifting captured ship
+  // boss lifting captured ship — driven by the timer so it always completes,
+  // even if the captive somehow vanished (never leave the boss stuck mid-lift).
   for (const e of enemies) {
-    if (e.state === 'lifting' && e.captiveShip) {
+    if (e.state === 'lifting') {
       e._lift += dt;
-      const k = clamp(e._lift / 1.1, 0, 1);
-      const cap = e.captiveShip;
-      cap.x = lerp(cap.x, e.x, dt * 4);
-      cap.y = lerp(cap.y, e.y - 16, dt * 4);
-      if (k >= 1) {
-        e.state = 'capReturn';
-        // player loses a life from the capture
-        loseLifeAfterCapture();
+      if (e.captiveShip) {
+        e.captiveShip.x = lerp(e.captiveShip.x, e.x, dt * 4);
+        e.captiveShip.y = lerp(e.captiveShip.y, e.y - 16, dt * 4);
+      }
+      if (e._lift >= 1.1) {
+        e.pulling = false;
+        loseLifeAfterCapture();          // player loses the abducted ship & respawns
+        if (e.captiveShip) { e.state = 'capReturn'; }   // boss carries the captive home to be rescued
+        else { e.state = 'form'; captureActive = false; }
       }
     }
   }
@@ -782,6 +786,22 @@ function loseLifeAfterCapture() {
   player = newPlayer(); player.inv = 2.2;
 }
 
+// Safety watchdog: if no capture is genuinely in progress, never leave the
+// game stranded in a half-captured state (sticky captureActive, or a player
+// frozen as `captured` with no captor). This guarantees the capture sequence
+// can't permanently hang regardless of how it was interrupted.
+function reconcileCaptureState() {
+  const inProgress = rescuers.length > 0 || enemies.some(e =>
+    e.captiveShip || e.state === 'capDive' || e.state === 'beam' ||
+    e.state === 'lifting' || e.state === 'capReturn');
+  if (inProgress) return;
+  captureActive = false;
+  if (player && player.captured) {
+    player.captured = false;
+    if (!player.alive && state === 'play') loseLifeAfterCapture();  // hand back the next ship
+  }
+}
+
 function updateBullets(dt) {
   // player bullets
   for (let i = pBullets.length - 1; i >= 0; i--) {
@@ -796,8 +816,11 @@ function updateBullets(dt) {
         killEnemy(e); hit = true; break;
       }
       // the captured ship perched on top can still be shot (and lost) if you
-      // somehow hit it without striking the captor first.
-      if (e.captiveShip && hitsBox(b.x, b.y, e.captiveShip.x, e.captiveShip.y, 12)) {
+      // somehow hit it without striking the captor first — but ONLY once it's
+      // settled on a formed/diving captor. It must be untouchable during the
+      // abduction/return animations, or losing it mid-lift hangs the capture.
+      if (e.captiveShip && (e.state === 'form' || e.state === 'dive') &&
+          hitsBox(b.x, b.y, e.captiveShip.x, e.captiveShip.y, 12)) {
         e.captiveShip = null; explode(b.x, b.y, '#7fe0a0');
         hit = true; break;
       }
