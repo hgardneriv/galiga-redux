@@ -326,14 +326,19 @@ function entranceSideSweep(dir) {
 }
 const ENTRANCES = [entranceBottomLoop, entranceTopDive, entranceSideSweep];
 
-// dive attack path from current formation slot down past the player and off-screen
+// dive attack path from current formation slot down past the player and off-screen.
+// The whole path is kept within [pad, W-pad] so early stages leave the corners
+// clear; `pad` shrinks over the stages until dives sweep the full width.
 function buildDivePath(e) {
+  const pad = curDiff.edgePad;
+  const cx = (a) => clamp(a, pad, W - pad);
   const sx = e.x, sy = e.y;
   const dir = sx < W / 2 ? 1 : -1;
-  const tx = player.alive ? clamp(player.x + rand(-24, 24), 16, W - 16) : W / 2;
+  const tx = cx((player.alive ? player.x : W / 2) + rand(-20, 20));
+  const exitX = cx(W / 2 + dir * (W / 2 - pad) * 0.7);   // funnel toward center early
   return sampleChain([
-    [[sx, sy], [sx + dir * 36, sy + 26], [tx - dir * 50, sy + 80], [tx, sy + 130]],
-    [[tx, sy + 130], [tx + dir * 24, H - 24], [dir > 0 ? -24 : W + 24, H + 6], [dir > 0 ? -30 : W + 30, H + 30]],
+    [[sx, sy], [sx + dir * 30, sy + 26], [cx(tx - dir * 44), sy + 80], [tx, sy + 130]],
+    [[tx, sy + 130], [cx(tx + dir * 22), H - 28], [exitX, H + 6], [exitX, H + 30]],
   ], 14);
 }
 // challenging-stage flythrough: dramatic loop that exits the screen, no docking
@@ -389,6 +394,25 @@ let spawnQueue = [], spawnClock = 0;
 let isChallenge = false, challengeHits = 0, challengeTotal = 0;
 let extraAt = 20000, gotFirstExtra = false;
 let captureActive = false;    // a boss is currently mid-capture sequence
+let curDiff = null;           // per-stage difficulty config (see computeDifficulty)
+
+// Difficulty curve. Stages 1-2 are a gentle floor; everything ramps up after
+// the first challenge stage. `edgePad`/`bulletPad` carve safe corners the
+// player can hide in early on, then shrink toward the screen edges over time.
+function computeDifficulty(s) {
+  const t = clamp((s - 2) / 8, 0, 1);          // 0 on stages 1-2, ~1 by stage 10
+  const post = clamp((s - 3) / 7, 0, 1);       // ramps only AFTER the first challenge
+  return {
+    edgePad:     s <= 2 ? 54 : Math.round(lerp(48, 2, post)),  // dives keep out of corners early
+    bulletPad:   s <= 3 ? 70 : Math.round(lerp(56, 0, clamp((s - 4) / 6, 0, 1))),
+    diveSpeed:   Math.round(lerp(88, 170, t)),
+    maxDivers:   s <= 2 ? 1 : (s < 5 ? 2 : 3),
+    cadence:     lerp(3.0, 1.1, t),            // seconds between dive waves
+    canShoot:    s >= 4,                         // no enemy fire on stages 1-2 (3 = challenge)
+    fireRate:    lerp(0.35, 1.0, t),           // shot-frequency multiplier
+    bulletSpeed: Math.round(lerp(110, 165, t)),
+  };
+}
 
 function homeX(col) { return FORM_CX + (col - (COLS - 1) / 2) * COL_SP; }
 function homeY(row) { return FORM_TOP + row * ROW_SP; }
@@ -418,6 +442,7 @@ function newPlayer() {
 // ---------------------------------------------------------------- stage setup
 function startStage() {
   isChallenge = stage >= 3 && (stage - 3) % 4 === 0;
+  curDiff = computeDifficulty(stage);
   enemies = []; pBullets = []; eBullets = []; explosions = []; rescuers = [];
   spawnQueue = []; spawnClock = 0; diveTimer = 2.5; captureActive = false;
   challengeHits = 0; challengeTotal = 0;
@@ -499,15 +524,16 @@ function pumpSpawns(dt) {
 function pickDivers() {
   const inForm = enemies.filter(e => e.alive && e.state === 'form');
   if (!inForm.length) return;
-  // chance scales with stage
-  if (Math.random() > clamp(0.5 + stage * 0.05, 0.5, 0.9)) return;
 
   const bosses = inForm.filter(e => e.type === 'boss');
-  // capture attempt — the signature Galaga mechanic. Try it often whenever a
-  // free boss is available and the player is a vulnerable single fighter.
+  // capture attempt — the signature Galaga mechanic. Only ever ONE fighter is
+  // held at a time: skip if any boss already has a captive, a freed ship is in
+  // flight, or the player is already a dual fighter (avoids a tangled 2-ship
+  // capture). Telegraphed by the beam, so it's fair even on early stages.
+  const aCaptiveExists = enemies.some(e => e.captiveShip) || rescuers.length > 0;
   const captors = bosses.filter(e => !e.captiveShip);
-  if (captors.length && !captureActive && player.alive && !player.dual &&
-      player.inv <= 0 && Math.random() < 0.6) {
+  if (captors.length && !captureActive && !aCaptiveExists && player.alive &&
+      !player.dual && !player.captured && player.inv <= 0 && Math.random() < 0.6) {
     startCapture(pick(captors)); return;
   }
   // otherwise an occasional boss dive with butterfly escorts
@@ -519,8 +545,8 @@ function pickDivers() {
     escorts.forEach((es, i) => { es.escortOf = boss; launchDive(es, i); });
     return;
   }
-  // 1-2 ordinary divers
-  const n = Math.random() < 0.4 ? 2 : 1;
+  // ordinary divers — count scales with the stage
+  const n = Math.min(curDiff.maxDivers, Math.random() < 0.45 ? 2 : 1);
   for (let i = 0; i < n; i++) {
     const e = pick(inForm);
     if (e && e.state === 'form') launchDive(e);
@@ -529,7 +555,7 @@ function pickDivers() {
 function launchDive(e, escortIdx) {
   e.state = 'dive'; e.path = buildDivePath(e); e.pi = 0;
   e.fireCool = rand(0.3, 0.9);
-  e.diveSpeed = 110 + stage * 6 + (escortIdx ? 8 : 0);
+  e.diveSpeed = curDiff.diveSpeed + (escortIdx ? 8 : 0);
   SFX.dive();
 }
 
@@ -569,7 +595,7 @@ function update(dt) {
     // diving cadence (not during challenge)
     if (!isChallenge) {
       diveTimer -= dt;
-      if (diveTimer <= 0) { pickDivers(); diveTimer = rand(1.4, 3.0) / (1 + stage * 0.06); }
+      if (diveTimer <= 0) { pickDivers(); diveTimer = rand(curDiff.cadence * 0.7, curDiff.cadence * 1.3); }
     }
 
     checkStageEnd();
@@ -691,12 +717,17 @@ function formHX(e) {
 function formHX0(e) { return e.hx; }
 
 function maybeEnemyFire(e, dt) {
-  if (isChallenge) return;
+  if (isChallenge || !curDiff.canShoot) return;   // no enemy fire on early stages
   e.fireCool -= dt;
-  if (e.fireCool <= 0 && e.y < player.y - 20 && player.alive) {
-    e.fireCool = rand(0.5, 1.4);
+  if (e.fireCool > 0) return;
+  // don't shoot at a player tucked into a still-safe corner
+  if (!player.alive || player.x < curDiff.bulletPad || player.x > W - curDiff.bulletPad) {
+    e.fireCool = rand(0.4, 0.9); return;
+  }
+  if (e.y < player.y - 20) {
+    e.fireCool = rand(0.5, 1.4) / curDiff.fireRate;
     const ang = Math.atan2(player.y - e.y, player.x - e.x);
-    const sp = 130 + stage * 4;
+    const sp = curDiff.bulletSpeed;
     eBullets.push({ x: e.x, y: e.y + 6, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp });
   }
 }
@@ -781,14 +812,14 @@ function updateBullets(dt) {
       eBullets.splice(i, 1); playerHit();
     }
   }
-  // diving enemies colliding with the player body
+  // diving enemies colliding with the player body. Challenge-stage flythroughs
+  // ('fly') are harmless — they pass right through, as in the original.
   if (player.alive && player.inv <= 0) {
     for (const e of enemies) {
       if (!e.alive) continue;
-      if ((e.state === 'dive' || e.state === 'fly' || e.state === 'capDive' || e.state === 'beam') &&
+      if ((e.state === 'dive' || e.state === 'capDive' || e.state === 'beam') &&
           hitsPlayer(e.x, e.y)) {
-        if (!e.challenge) { killEnemy(e, true); }
-        playerHit(); break;
+        killEnemy(e, true); playerHit(); break;
       }
     }
   }
