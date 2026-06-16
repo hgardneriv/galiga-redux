@@ -887,7 +887,10 @@ function gameOver() {
 }
 
 function checkStageEnd() {
-  const noneLeft = enemies.length === 0 && spawnQueue.length === 0;
+  // Don't end the stage while a freed fighter is still flying down to dock —
+  // otherwise killing the captor as the last enemy would discard the rescue
+  // before it reconnects, costing the player the ship they just earned back.
+  const noneLeft = enemies.length === 0 && spawnQueue.length === 0 && rescuers.length === 0;
   if (!noneLeft) return;
   if (isChallenge) {
     // perfect bonus
@@ -965,7 +968,10 @@ function draw(time) {
 
   if (bannerTimer > 0 && (state === 'play' || state === 'stageclear' || state === 'challengeresult')) {
     const c = isChallenge && state === 'play' ? '#36e0ff' : '#ff4d4d';
-    text(banner, W / 2, H / 2 - 6, 2, c, 'center');
+    // auto-fit: shrink long banners (e.g. challenge results) so they never
+    // run off the 224px-wide screen. Each glyph is 6*scale px wide.
+    const sc = clamp(Math.floor((W - 12) / (banner.length * 6)), 1, 2);
+    text(banner, W / 2, H / 2 - 4 * sc, sc, c, 'center');
   }
   if (state === 'gameover') {
     text('GAME OVER', W / 2, H / 2 - 8, 2, '#ff3b4e', 'center');
