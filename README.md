@@ -5,7 +5,16 @@ formation shooter. **No original assets are used**: every sprite, sound, star an
 font glyph is generated procedurally in code. Plays on desktop (keyboard) and
 mobile (on-screen joystick + fire button).
 
-- **Live:** https://galiga-redux.vercel.app
+### ▶ Play online <a href="https://galiga-redux.vercel.app" target="_blank" rel="noopener noreferrer">HERE</a>
+
+*(Works on phones too — add it to your home screen for fullscreen play. Tip: turn your sound on.)*
+
+<p align="center">
+  <a href="https://galiga-redux.vercel.app" target="_blank" rel="noopener noreferrer">
+    <img src="screenshot.png" alt="GALIGA REDUX gameplay — the enemy formation with a squadron diving on the player" width="320">
+  </a>
+</p>
+
 - **Repo:** https://github.com/hgardneriv/galiga-redux
 
 > This is a tribute, not a copy. *Galaga* is a trademark of its respective owner;
