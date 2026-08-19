@@ -378,10 +378,10 @@ function followPath(e, speed, dt) {
   while (remain > 0 && e.pi < p.length - 1) {
     const nx = p[e.pi + 1][0], ny = p[e.pi + 1][1];
     const d = dist(e.x, e.y, nx, ny);
+    e.ang = Math.atan2(ny - e.y, nx - e.x);
     if (d <= remain) { e.x = nx; e.y = ny; e.pi++; remain -= d; }
     else {
       const k = remain / d;
-      e.ang = Math.atan2(ny - e.y, nx - e.x);
       e.x += (nx - e.x) * k; e.y += (ny - e.y) * k; remain = 0;
     }
   }
@@ -430,7 +430,6 @@ function computeDifficulty(s) {
     canShoot:      s >= 2,                       // silent on stage 1
     shooterFrac:   lerp(0.22, 1.0, sh),        // fraction of divers that fire
     shotsPerDive:  s < 5 ? 1 : (s < 9 ? 2 : 3),
-    aimError:      lerp(0.55, 0.05, sh),       // radians of random aim spread
     bulletSpeed:   Math.round(lerp(112, 165, t)),
     bulletPad:     s <= 1 ? 999 : Math.round(lerp(54, 0, sh)),
     // challenge fly-through speed, a touch faster each challenge stage
@@ -731,8 +730,9 @@ function followDive(e, dt) {
   while (remain > 0 && e.pi < p.length - 1) {
     const nx = p[e.pi + 1][0], ny = p[e.pi + 1][1];
     const d = dist(e.x, e.y, nx, ny);
+    e.ang = Math.atan2(ny - e.y, nx - e.x);
     if (d <= remain) { e.x = nx; e.y = ny; e.pi++; remain -= d; }
-    else { const k = remain / d; e.ang = Math.atan2(ny - e.y, nx - e.x); e.x += (nx - e.x) * k; e.y += (ny - e.y) * k; remain = 0; }
+    else { const k = remain / d; e.x += (nx - e.x) * k; e.y += (ny - e.y) * k; remain = 0; }
   }
   return e.pi >= p.length - 1;
 }
@@ -760,10 +760,9 @@ function maybeEnemyFire(e, dt) {
   if (e.y < player.y - 20) {
     e.shotsLeft--;
     e.fireCool = rand(0.45, 1.0);
-    // aim at the player but with stage-scaled spread — sloppy early, tight late
-    const ang = Math.atan2(player.y - e.y, player.x - e.x) + rand(-curDiff.aimError, curDiff.aimError);
+    // straight drop — no lateral tracking, classic arcade-style fire
     const sp = curDiff.bulletSpeed;
-    eBullets.push({ x: e.x, y: e.y + 6, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp });
+    eBullets.push({ x: e.x, y: e.y + 6, vx: 0, vy: sp });
   }
 }
 
